@@ -17,7 +17,7 @@ final class LegendaryWeaponLore implements Runnable {
                 "Skybreaker — clic derecho", "Tornado — Shift + clic derecho",
                 "Wind Prison — Shift + clic izquierdo al suelo", "Heaven's Fall — Shift + F/G"),
         LegendaryWeapon.EARTHBREAKER, List.of("Earthshatter — F/G", "Mejora de alcance y onda",
-                "Stalwart Absorption — Shift + F/G", "Mejora de duración y reflejo",
+                "Stalwart Absorption — Shift + F/G, Resistencia IV (10 s)", "Mejora de absorción y reflejo",
                 "Máxima potencia de Earthbreaker"),
         LegendaryWeapon.THUNDER_SPEAR, List.of("Lightning Dash — Shift + clic izquierdo al aire",
                 "Thunder Mark — clic derecho", "Chain Lightning — Shift + clic derecho",

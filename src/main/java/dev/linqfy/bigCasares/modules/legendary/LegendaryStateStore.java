@@ -12,22 +12,48 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
-/** Synchronous, atomic journal. Fail closed instead of forgetting ownership on IO errors. */
+/** Immediate ownership journal and separately batched cooldowns. */
 public final class LegendaryStateStore {
     private final Path path;
     private final Map<String, String> values = new LinkedHashMap<>();
+    private final Path cooldownPath;
+    private final Map<String, String> cooldowns = new ConcurrentHashMap<>();
+    private final AtomicLong cooldownVersion = new AtomicLong();
+    private long savedCooldownVersion;
     private boolean writeFailed;
+    private boolean closed;
 
     public LegendaryStateStore(Path path) throws IOException {
         this.path = path;
+        cooldownPath = path.resolveSibling(path.getFileName() + ".cooldowns");
+        values.putAll(read(path));
+        if (Files.exists(cooldownPath)) {
+            cooldowns.putAll(read(cooldownPath));
+        } else {
+            values.forEach((key, value) -> {
+                if (key.startsWith("cooldown.")) cooldowns.put(key, value);
+            });
+            if (!cooldowns.isEmpty()) {
+                cooldownVersion.incrementAndGet();
+                flushCooldowns();
+            }
+        }
+        values.keySet().removeIf(key -> key.startsWith("cooldown."));
+    }
+
+    static Map<String, String> read(Path path) throws IOException {
+        Map<String, String> result = new LinkedHashMap<>();
         if (Files.exists(path)) {
             Properties properties = new Properties();
             try (var input = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
                 properties.load(input);
             }
-            properties.forEach((key, value) -> values.put(key.toString(), value.toString()));
+            properties.forEach((key, value) -> result.put(key.toString(), value.toString()));
         }
+        return result;
     }
 
     public Map<String, String> snapshot() {
@@ -55,7 +81,10 @@ public final class LegendaryStateStore {
         });
         if (next.equals(values)) return;
         try {
-            persist(next);
+            persist(path, next, () -> {
+                values.clear();
+                values.putAll(next);
+            });
         } catch (IOException failure) {
             writeFailed = true;
             throw failure;
@@ -63,7 +92,7 @@ public final class LegendaryStateStore {
     }
 
     public long remaining(UUID player, LegendaryWeapon weapon, long now) {
-        String value = get(cooldownKey(player, weapon));
+        String value = cooldowns.get(cooldownKey(player, weapon));
         return value == null ? 0 : Math.max(0, Long.parseLong(value) - now);
     }
 
@@ -71,14 +100,14 @@ public final class LegendaryStateStore {
         if (remaining(player, weapon, now) > 0) {
             return false;
         }
-        put(
+        recordCooldown(
                 cooldownKey(player, weapon),
                 Long.toString(Math.addExact(now, LegendaryWeapon.COOLDOWN_MILLIS)));
         return true;
     }
 
     public long remaining(UUID player, LegendaryWeapon weapon, boolean secondary, long now) {
-        String current = get(cooldownKey(player, weapon) + (secondary ? ".secondary" : ".primary"));
+        String current = cooldowns.get(cooldownKey(player, weapon) + (secondary ? ".secondary" : ".primary"));
         return Math.max(
                 remaining(player, weapon, now),
                 current == null ? 0 : Math.max(0, Long.parseLong(current) - now));
@@ -89,21 +118,51 @@ public final class LegendaryStateStore {
             throws IOException {
         if (duration <= 0) throw new IllegalArgumentException("Invalid cooldown");
         if (remaining(player, weapon, secondary, now) > 0) return false;
-        put(
+        recordCooldown(
                 cooldownKey(player, weapon) + (secondary ? ".secondary" : ".primary"),
                 Long.toString(Math.addExact(now, duration)));
         return true;
     }
 
-    public void resetCooldowns(UUID player) throws IOException {
-        Map<String, String> removals = new LinkedHashMap<>();
-        for (String key : snapshot().keySet())
-            if (key.startsWith("cooldown." + player + ".")) removals.put(key, null);
-        putAll(removals);
+    public synchronized void resetCooldowns(UUID player) throws IOException {
+        Map<String, String> next = new LinkedHashMap<>(cooldowns);
+        if (!next.keySet().removeIf(key -> key.startsWith("cooldown." + player + "."))) return;
+        persist(cooldownPath, next, () -> {
+            cooldowns.clear();
+            cooldowns.putAll(next);
+            cooldownVersion.incrementAndGet();
+        });
+        savedCooldownVersion = cooldownVersion.get();
+    }
+
+    private void recordCooldown(String key, String expiry) throws IOException {
+        if (writeFailed)
+            throw new IOException(
+                    "El diario necesita recuperarse antes de aceptar nuevas transacciones.");
+        cooldowns.put(key, expiry);
+        cooldownVersion.incrementAndGet();
+    }
+
+    synchronized void flushCooldowns() throws IOException {
+        if (closed) return;
+        long version = cooldownVersion.get();
+        if (version == savedCooldownVersion) return;
+        // Casts keep updating the concurrent map. If one races this snapshot,
+        // its version remains pending for the next flush.
+        persist(cooldownPath, new LinkedHashMap<>(cooldowns), () -> {});
+        savedCooldownVersion = version;
+    }
+
+    synchronized void closeCooldowns() throws IOException {
+        try {
+            flushCooldowns();
+        } finally {
+            closed = true;
+        }
     }
 
     long abilityRemaining(UUID player, LegendaryElementalSkill skill, long now) {
-        String current = get(cooldownKey(player, skill.weapon) + "." + skill.id);
+        String current = cooldowns.get(cooldownKey(player, skill.weapon) + "." + skill.id);
         return Math.max(
                 remaining(player, skill.weapon, now),
                 current == null ? 0 : Math.max(0, Long.parseLong(current) - now));
@@ -114,7 +173,7 @@ public final class LegendaryStateStore {
             throws IOException {
         if (duration <= 0) throw new IllegalArgumentException("Invalid cooldown");
         if (abilityRemaining(player, skill, now) > 0) return false;
-        put(
+        recordCooldown(
                 cooldownKey(player, skill.weapon) + "." + skill.id,
                 Long.toString(Math.addExact(now, duration)));
         return true;
@@ -124,7 +183,7 @@ public final class LegendaryStateStore {
         return "cooldown." + player + "." + weapon.abilityId;
     }
 
-    private void persist(Map<String, String> next) throws IOException {
+    private static void persist(Path path, Map<String, String> next, Runnable onRename) throws IOException {
         Files.createDirectories(path.toAbsolutePath().getParent());
         Properties properties = new Properties();
         properties.putAll(next);
@@ -145,10 +204,8 @@ public final class LegendaryStateStore {
                     path,
                     StandardCopyOption.ATOMIC_MOVE,
                     StandardCopyOption.REPLACE_EXISTING);
-            // Reflect the committed rename even if directory fsync fails. No
-            // subsequent write may erase an uncertain ownership transition.
-            values.clear();
-            values.putAll(next);
+            // Reflect the committed rename even if directory fsync fails.
+            onRename.run();
             LegendaryDurability.forceDirectory(path.toAbsolutePath().getParent());
         } finally {
             Files.deleteIfExists(temporary);

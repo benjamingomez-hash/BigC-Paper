@@ -92,6 +92,7 @@ final class LegendaryAltarAbilities implements Listener, Runnable {
     private final IntSupplier activeEffects;
     private final LegendaryElementalContext context;
     private final LegendaryEarthShock shock;
+    private static final int EARTHBREAKER_RESISTANCE_TICKS = 200;
     private final LegendaryPaladinGuard guard;
     private final Map<Key, Session> sessions = new HashMap<>();
     private final Map<UUID, Passive> passives = new HashMap<>();
@@ -202,7 +203,7 @@ final class LegendaryAltarAbilities implements Listener, Runnable {
                 switch (weapon) {
                     case BLOODLUST -> secondary ? 300 : 100;
                     case SHADOW_BLADE -> secondary ? 20 : 80;
-                    case EARTHBREAKER -> secondary ? spec.guardDurationTicks() : 40;
+                    case EARTHBREAKER -> secondary ? EARTHBREAKER_RESISTANCE_TICKS : 40;
                     default -> 40;
                 };
         Session session = new Session(key, spec, player.getLocation(), duration);
@@ -252,7 +253,7 @@ final class LegendaryAltarAbilities implements Listener, Runnable {
                 case EARTHBREAKER -> {
                     if (secondary) {
                         guard.start(player, spec);
-                        session.effects.apply(player, PotionEffectType.RESISTANCE, duration, 0, 0);
+                        session.effects.apply(player, PotionEffectType.RESISTANCE, duration, 3, 0);
                     } else {
                         ItemDisplay model = display(player.getLocation().add(0, 3, 0), weapon);
                         var transform = model.getTransformation();
@@ -471,7 +472,10 @@ final class LegendaryAltarAbilities implements Listener, Runnable {
 
     private void earth(Player player, Session session) {
         if (session.key.secondary()) {
-            if (session.age % 5 == 0) context.ring(player.getLocation(), 1.4, Color.YELLOW);
+            int guardDuration = session.spec.guardDurationTicks();
+            if (session.age == guardDuration + 1) guard.end(player.getUniqueId());
+            if (session.age <= guardDuration && session.age % 5 == 0)
+                context.ring(player.getLocation(), 1.4, Color.YELLOW);
             return;
         }
         if (session.age <= 8 && !session.visuals.isEmpty()) {

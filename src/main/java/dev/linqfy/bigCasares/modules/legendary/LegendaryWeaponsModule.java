@@ -5,6 +5,9 @@ import dev.linqfy.bigCasares.module.runtime.BukkitRuntimeRegistrations;
 import dev.linqfy.bigCasares.module.runtime.RuntimeRegistrationScope;
 import dev.linqfy.bigCasares.BigCasares;
 
+import java.io.IOException;
+import java.util.logging.Level;
+
 public final class LegendaryWeaponsModule implements PluginModule {
     public static final String MODULE_ID = "legendary-weapons";
     private final BigCasares plugin;
@@ -49,6 +52,16 @@ public final class LegendaryWeaponsModule implements PluginModule {
                         "Hay datos de altares anteriores. Conserva una copia y usa una instalación"
                             + " nueva para Crafting PvP.");
             }
+            registrations.ownCleanup("legendary-cooldown-state", store::closeCooldowns);
+            var cooldownTask = plugin.getServer().getScheduler().runTaskTimerAsynchronously(
+                    plugin, () -> {
+                        try {
+                            store.flushCooldowns();
+                        } catch (IOException failure) {
+                            plugin.getLogger().log(Level.SEVERE, "No se pudieron guardar los cooldowns.", failure);
+                        }
+                    }, 100, 100);
+            registrations.ownCloseable("legendary-cooldown-flush", cooldownTask::cancel);
             for (var weapon : LegendaryWeapon.available()) {
                 plugin.getCustomItemRegistry().register(new LegendaryWeaponItem(weapon));
                 scope.register("legendary-item-" + weapon.id,

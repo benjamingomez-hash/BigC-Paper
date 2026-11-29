@@ -85,6 +85,7 @@ class LegendaryElementalAbilitiesTest {
         assertFalse(
                 store.beginAbilityCooldown(
                         player, LegendaryElementalSkill.LIGHTNING_DASH, 2000, 20000));
+        store.flushCooldowns();
         assertEquals(
                 19000,
                 new LegendaryStateStore(file)

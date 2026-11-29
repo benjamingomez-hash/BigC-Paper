@@ -213,7 +213,7 @@ public enum LegendaryWeapon {
             case EARTHBREAKER ->
                     "F/G: Earthshatter, hacha gigante y onda radial sin romper terreno, exactamente"
                         + " 2 corazones de salud por rival. Desde N3 Shift+F/G: Stalwart"
-                        + " Absorption; refleja hasta 2 corazones base por rival.";
+                        + " Absorption; Resistencia IV durante 10 s y hasta 2 corazones base de reflejo por rival.";
             case HYPERION, VOID_KATANA, FROST_SCYTHE -> "Arma retirada de esta versión.";
             case THUNDER_SPEAR ->
                     "N1 Shift+clic izquierdo al aire: Lightning Dash. N2 clic derecho: Thunder"

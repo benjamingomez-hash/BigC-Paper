@@ -32,10 +32,11 @@ class LegendaryRecoveryTest {
     }
 
     @Test
-    void persistenceFailureDoesNotMutateLiveCooldownState() throws Exception {
+    void failedOwnershipWritePreventsNewCooldowns() throws Exception {
         Path invalid = directory.resolve("directory");
         var store = new LegendaryStateStore(invalid);
         java.nio.file.Files.createDirectory(invalid);
+        assertThrows(java.io.IOException.class, () -> store.put("spear.owner", "original"));
         UUID player = UUID.randomUUID();
         assertThrows(java.io.IOException.class, () -> store.beginCooldown(player, LegendaryWeapon.BLOODLUST, 0));
         assertEquals(0, store.remaining(player, LegendaryWeapon.BLOODLUST, 0));

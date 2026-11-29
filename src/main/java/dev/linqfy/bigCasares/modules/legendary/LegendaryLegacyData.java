@@ -18,7 +18,7 @@ final class LegendaryLegacyData {
             return destination;
         }
         // Validate before copying; preserve every key and the original file.
-        new LegendaryStateStore(original);
+        LegendaryStateStore.read(original);
         Files.createDirectories(destination.getParent());
         Path temporary = Files.createTempFile(destination.getParent(), "legendary-import-", ".tmp");
         try {
